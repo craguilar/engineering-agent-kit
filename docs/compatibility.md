@@ -36,6 +36,8 @@ Commit only the kit's `SKILL.md` and its `references/evidence.md` and `reference
 
 ## Optional Cursor team marketplace export
 
+On pushes and pull requests, the **Verify engineering kit** workflow generates the marketplace after its checks pass. Download and extract the `cursor-marketplace` artifact from the workflow run's **Artifacts** section. The archive includes both `.cursor-plugin` manifests. Team marketplace import remains a separate admin action.
+
 Run the exporter from the kit checkout with Python 3.11+ and choose a new directory under an existing parent.
 
 ```bash
