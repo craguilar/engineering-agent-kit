@@ -118,6 +118,16 @@ npx -y github:craguilar/engineering-agent-kit --scope project --project . --agen
 
 The setup follows Cursor's documentation. Live multiplayer validation for this kit is pending. [Runtime checklist](docs/compatibility.md#manual-cursor-runtime-validation)
 
+## Optional: agent runtime skill
+
+The `agent-runtime` skill is a specification for building production LLM tool-calling agents: a bounded loop, tool registry, code-enforced guards, human approval, sessions, memory, quotas, audit, and offline evals. It is provider-neutral, with Bedrock and OpenAI notes. Its [maturity page](skills/agent-runtime/references/maturity.md) shows which parts have been implemented.
+
+The default installer does **not** include it. Install it separately:
+
+```bash
+npx -y skills add craguilar/engineering-agent-kit --skill agent-runtime -a codex -a claude-code -a cursor -g -y
+```
+
 ## Manage the installation
 
 Use the same `npx -y github:craguilar/engineering-agent-kit` prefix with these options:
