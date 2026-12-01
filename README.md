@@ -93,7 +93,7 @@ flowchart TB
     R --> P
 ```
 
-For **team projects and cloud/CI agents**, install into the current project directory instead:
+For **team projects and cloud/CI agents**, install into the current project directory and verify the installation.
 
 ```bash
 cd path/to/your-project
@@ -101,7 +101,22 @@ npx -y github:craguilar/engineering-agent-kit --scope project --project .
 npx -y github:craguilar/engineering-agent-kit --scope project --project . --verify
 ```
 
-Commit the installed `.agents/`, `.codex/`, `.claude/`, and `.cursor/` directories to share the workflow with your team. Existing project instructions (`AGENTS.md` and `CLAUDE.md`) are not changed.
+Commit only the kit's installed skill, references, and agent files for the providers you selected. Exclude unrelated local configuration and `--force` backups (`*.bak.*`). Existing project instructions (`AGENTS.md` and `CLAUDE.md`) are not changed.
+
+### Cursor multiplayer Cloud Agents
+
+- **Personal skills** live in `~/.cursor/skills/` for your local editor. Optional private sync makes eligible skills available to your own supported Cloud Agents. Multiplayer service-account agents run without your personal Agent Store. [Cursor skills](https://cursor.com/docs/skills) · [Cloud Agent settings](https://cursor.com/docs/cloud-agent/settings)
+- **Project skills** live in the repository under `.cursor/skills/`, with the five delivery agents under `.cursor/agents/`. Use this setup for multiplayer service-account agents and commit only the kit's installed skill, references, and five agent files to the ref the agent will check out. [Cloud Agents FAQ](https://prod.cursor.com/help/ai-features/cloud-agents) · [Cursor subagents](https://cursor.com/docs/subagents)
+- **Team skills** can be distributed with subagents in a Cursor team marketplace plugin. The kit provides an optional local export for evaluation. [Cursor plugins](https://cursor.com/docs/plugins) · [Export and validation instructions](docs/compatibility.md#optional-cursor-team-marketplace-export)
+
+Run these commands from your project directory to install and verify the Cursor files.
+
+```bash
+npx -y github:craguilar/engineering-agent-kit --scope project --project . --agents cursor
+npx -y github:craguilar/engineering-agent-kit --scope project --project . --agents cursor --verify
+```
+
+The setup follows Cursor's documentation. Live multiplayer validation for this kit is pending. [Runtime checklist](docs/compatibility.md#manual-cursor-runtime-validation)
 
 ## Manage the installation
 

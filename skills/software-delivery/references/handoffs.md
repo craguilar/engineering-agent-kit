@@ -20,6 +20,10 @@ Return: `files_changed[]`, `implementation_summary`, `commands_run[]` with exit 
 
 Return: `verdict`, `findings[]` (each has `severity`, `blocking`, `path`, `line_or_symbol`, `evidence`, `impact`, `recommended_fix`), `coverage_gaps[]`, `limitations[]`.
 
+## Multiplayer approvals
+
+For gated actions, record `requesting_sender`, `approving_actor`, `turn_or_request`, `action`, `target`, `scope` and `outcome` using trusted host information. Include the reason when an approval becomes invalid or the action is paused. Identify any attribution the host could not verify. Keep credentials and secrets out of the record.
+
 ## Final report
 
 Provide original request, acceptance-criteria statuses and evidence, plan decisions, files changed, tests added, validation commands and actual exit codes, review findings and fixes, visual artifacts when relevant, audit summary (agents/tools/files/approvals), unresolved risks, Git status, and readiness label. No false claims about tests, screenshot evidence, or independent review.

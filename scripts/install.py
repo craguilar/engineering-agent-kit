@@ -13,9 +13,21 @@ from pathlib import Path
 
 from kit import PROVIDERS, deployment_files
 
+CURSOR_GLOBAL = (
+    "Cursor global install uses personal files for the local editor. "
+    "For multiplayer service-account Cloud Agents, use --scope project --agents cursor."
+)
+CURSOR_PROJECT = (
+    "For Cursor multiplayer Cloud Agents, commit only the kit's installed skill and references under "
+    ".cursor/skills/software-delivery/ and its five delivery agents under .cursor/agents/ to the ref the agent "
+    "will check out. Exclude local configuration and --force backups."
+)
+
 
 def run(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__, epilog=f"With --scope global, {CURSOR_GLOBAL} {CURSOR_PROJECT}",
+    )
     parser.add_argument("--scope", choices=("global", "project"), default="global")
     parser.add_argument("--project", type=Path, default=Path.cwd(), help="Target repository when --scope project")
     parser.add_argument("--agents", nargs="+", choices=PROVIDERS, default=list(PROVIDERS))
@@ -88,6 +100,8 @@ def run(argv: list[str] | None = None) -> int:
         print("INSTALLED:", path)
     print(f"Finished: {len(missing)} installed, {len(different)} updated, {len(matching)} already current.")
     print("Restart Codex / Claude Code / Cursor sessions to discover the installed skill and subagents.")
+    if "cursor" in args.agents:
+        print(CURSOR_GLOBAL if args.scope == "global" else CURSOR_PROJECT)
     return 0
 
 

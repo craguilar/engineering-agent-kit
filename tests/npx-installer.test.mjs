@@ -14,10 +14,29 @@ function fixture(t) {
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const project = path.join(home, 'some-project');
   fs.mkdirSync(project);
-  const run = (...args) => spawnSync(process.execPath, [cli, ...args], {
-    cwd: root,
-    encoding: 'utf8',
-  });
+  const run = (...args) => {
+    // Capture through files so sync subprocess output also works in restricted runners.
+    const stdoutPath = path.join(home, 'stdout.log');
+    const stderrPath = path.join(home, 'stderr.log');
+    const stdout = fs.openSync(stdoutPath, 'w');
+    const stderr = fs.openSync(stderrPath, 'w');
+    let result;
+    try {
+      result = spawnSync(process.execPath, [cli, ...args], {
+        cwd: root,
+        stdio: ['ignore', stdout, stderr],
+      });
+    } finally {
+      fs.closeSync(stdout);
+      fs.closeSync(stderr);
+    }
+    assert.ifError(result.error);
+    return {
+      status: result.status,
+      stdout: fs.readFileSync(stdoutPath, 'utf8'),
+      stderr: fs.readFileSync(stderrPath, 'utf8'),
+    };
+  };
   const local = (...args) => run('--scope', 'project', '--project', project, ...args);
   return { home, project, run, local };
 }
@@ -31,6 +50,32 @@ test('help includes global and project no-clone examples', (t) => {
   const r = run('--help');
   success(r);
   assert.match(r.stdout, /npx -y github:craguilar\/engineering-agent-kit --scope global/);
+  assert.match(r.stdout, /npx -y github:craguilar\/engineering-agent-kit --scope project/);
+  assert.match(r.stdout, /Cursor/);
+  assert.match(r.stdout, /multiplayer/i);
+});
+
+test('successful Cursor installs explain the selected scope', (t) => {
+  const { home, run, local } = fixture(t);
+  const project = local('--agents', 'cursor');
+  success(project);
+  assert.match(project.stdout, /multiplayer/i);
+  assert.match(project.stdout, /commit[^\n]*\.cursor\//i);
+  assert.match(project.stdout, /\b(?:ref|branch)\b/i);
+
+  const global = run('--scope', 'global', '--home', home, '--agents', 'cursor');
+  success(global);
+  assert.match(global.stdout, /personal/i);
+  assert.match(global.stdout, /multiplayer/i);
+
+  for (const result of [
+    local('--agents', 'cursor', '--verify'),
+    local('--agents', 'cursor', '--dry-run'),
+    local('--agents', 'codex', 'claude'),
+  ]) {
+    success(result);
+    assert.doesNotMatch(result.stdout, /multiplayer/i);
+  }
 });
 
 test('project install deploys skill + five native agents to all three tools and verifies', (t) => {
@@ -41,12 +86,11 @@ test('project install deploys skill + five native agents to all three tools and 
     assert.equal(dirs.length, 5);
     assert.ok(dirs.every((x) => x.endsWith(`.${ext}`)));
   }
-  for (const rel of [
-    '.agents/skills/software-delivery/SKILL.md',
-    '.claude/skills/software-delivery/SKILL.md',
-    '.cursor/skills/software-delivery/SKILL.md',
-  ]) {
-    assert.ok(fs.existsSync(path.join(project, rel)), rel);
+  for (const base of ['.agents', '.claude', '.cursor']) {
+    for (const name of ['SKILL.md', 'references/evidence.md', 'references/handoffs.md']) {
+      const skill = path.join('skills', 'software-delivery', name);
+      assert.deepEqual(fs.readFileSync(path.join(project, base, skill)), fs.readFileSync(path.join(root, skill)));
+    }
   }
   success(local('--verify'));
   success(local()); // idempotent
