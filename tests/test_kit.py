@@ -97,6 +97,34 @@ class InstallerTests(unittest.TestCase):
     def args(self, *extra: str) -> tuple[str, ...]:
         return ('--scope', 'project', '--project', str(self.project), *extra)
 
+    def test_help_documents_cursor_multiplayer_installation(self):
+        result = run('--help')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Cursor', result.stdout)
+        self.assertIn('multiplayer', result.stdout.lower())
+        self.assertIn('--scope global', result.stdout)
+        self.assertIn('--scope project', result.stdout)
+
+    def test_successful_cursor_installs_explain_the_selected_scope(self):
+        project = run(*self.args('--agents', 'cursor'))
+        self.assertEqual(project.returncode, 0, project.stderr)
+        self.assertRegex(project.stdout, r'(?i)multiplayer')
+        self.assertRegex(project.stdout, r'(?i)commit[^\n]*\.cursor/')
+        self.assertRegex(project.stdout, r'(?i)\b(?:ref|branch)\b')
+
+        global_install = run('--scope', 'global', '--home', str(self.base), '--agents', 'cursor')
+        self.assertEqual(global_install.returncode, 0, global_install.stderr)
+        self.assertRegex(global_install.stdout, r'(?i)personal')
+        self.assertRegex(global_install.stdout, r'(?i)multiplayer')
+
+        for result in (
+            run(*self.args('--agents', 'cursor', '--verify')),
+            run(*self.args('--agents', 'cursor', '--dry-run')),
+            run(*self.args('--agents', 'codex', 'claude')),
+        ):
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn('multiplayer', result.stdout.lower())
+
     def test_dry_run_does_not_write(self):
         result = run(*self.args('--dry-run'))
         self.assertEqual(result.returncode, 0, result.stderr)

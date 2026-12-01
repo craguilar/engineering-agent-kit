@@ -2,7 +2,9 @@
 
 ## Planner
 
-Return: `summary`, `assumptions[]`, `acceptance_criteria[]`, `affected_paths[]`, `implementation_steps[]`, `test_cases[]`, `risks[]`, `requires_human_decision`.
+Return: `summary`, `assumptions[]`, `applicable_rules[]`, `neighboring_pattern`, `required_checks[]`, `acceptance_criteria[]`, `affected_paths[]`, `implementation_steps[]`, `test_cases[]`, `risks[]`, `requires_human_decision`.
+
+Identify written rules by file or section. Point to existing code for the neighboring pattern when available. List exact quality-gate commands and connect proposed tests to observable outcomes.
 
 ## Tech lead
 
@@ -18,8 +20,12 @@ Return: `files_changed[]`, `implementation_summary`, `commands_run[]` with exit 
 
 ## Reviewer
 
-Return: `verdict`, `findings[]` (each has `severity`, `blocking`, `path`, `line_or_symbol`, `evidence`, `impact`, `recommended_fix`), `coverage_gaps[]`, `limitations[]`.
+Return: `verdict`, `findings[]` (each has `severity`, `blocking`, `path`, `line_or_symbol`, `evidence`, `impact`, `recommended_fix`, and `rule_reference` when a written rule applies), `coverage_gaps[]`, `limitations[]`. Put blocking findings first.
+
+## Multiplayer approvals
+
+For gated actions, record `requesting_sender`, `approving_actor`, `turn_or_request`, `action`, `target`, `scope` and `outcome` using trusted host information. Include the reason when an approval becomes invalid or the action is paused. Identify any attribution the host could not verify. Keep credentials and secrets out of the record.
 
 ## Final report
 
-Provide original request, acceptance-criteria statuses and evidence, plan decisions, files changed, tests added, validation commands and actual exit codes, review findings and fixes, visual artifacts when relevant, audit summary (agents/tools/files/approvals), unresolved risks, Git status, and readiness label. No false claims about tests, screenshot evidence, or independent review.
+Lead with the outcome and why the change was needed. Summarize what changed, the neighboring pattern and any material assumption, acceptance-criteria evidence, validation commands and actual exit codes, and remaining work in priority order. Include review findings and fixes, visual evidence when relevant, audit summary (agents/tools/files/approvals), Git status, and readiness. Use the existing PR template and the language requested for the audience. No false claims about tests, screenshot evidence, or independent review.

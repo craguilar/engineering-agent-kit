@@ -25,3 +25,12 @@ jobs:
           node bin/engineering-agent-kit.mjs --scope global --home "$RUNNER_TEMP/eak-test" --dry-run
           node bin/engineering-agent-kit.mjs --scope global --home "$RUNNER_TEMP/eak-test"
           node bin/engineering-agent-kit.mjs --scope global --home "$RUNNER_TEMP/eak-test" --verify
+      - name: Export Cursor marketplace
+        run: python3 scripts/render_cursor_plugin.py --output "$RUNNER_TEMP/cursor-marketplace"
+      - name: Upload Cursor marketplace
+        uses: actions/upload-artifact@v4
+        with:
+          name: cursor-marketplace
+          path: ${{ runner.temp }}/cursor-marketplace
+          include-hidden-files: true
+          if-no-files-found: error

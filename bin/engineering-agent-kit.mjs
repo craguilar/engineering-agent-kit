@@ -7,6 +7,11 @@ import { fileURLToPath } from 'node:url';
 
 const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PROVIDERS = ['codex', 'claude', 'cursor'];
+const CURSOR_GLOBAL = 'Cursor global install uses personal files for the local editor. '
+  + 'For multiplayer service-account Cloud Agents, use --scope project --agents cursor.';
+const CURSOR_PROJECT = 'For Cursor multiplayer Cloud Agents, commit only the kit\'s installed skill and references under '
+  + '.cursor/skills/software-delivery/ and its five delivery agents under .cursor/agents/ to the ref the agent '
+  + 'will check out. Exclude local configuration and --force backups.';
 
 function usage() {
   return `Engineering Agent Kit — install the skill and all five native agents.
@@ -25,6 +30,9 @@ Options:
 Examples:
   npx -y github:craguilar/engineering-agent-kit --scope global
   npx -y github:craguilar/engineering-agent-kit --scope project --project .
+
+${CURSOR_GLOBAL}
+${CURSOR_PROJECT}
 `;
 }
 
@@ -167,6 +175,9 @@ function install(args) {
   }
   console.log(`Done: ${count('missing')} installed, ${count('different')} updated, ${count('matching')} already current.`);
   console.log('Start a new Codex, Claude Code, or Cursor session to use the software-delivery skill.');
+  if (args.agents.includes('cursor')) {
+    console.log(args.scope === 'global' ? CURSOR_GLOBAL : CURSOR_PROJECT);
+  }
   return 0;
 }
 
