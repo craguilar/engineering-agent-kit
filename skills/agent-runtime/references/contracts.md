@@ -114,7 +114,7 @@ interface AgentLoopConfig {
 
 interface AgentRunStats {
   iterations: number;
-  usage: LlmUsage;
+  usage: LlmUsage;             // cumulative across the logical run, including approval resumes
   model: string | null;
   partial?: boolean;       // the answer came from the salvage path
   salvageError?: string;   // diagnostic only, never shown to a user
@@ -171,9 +171,18 @@ The loop follows these rules:
 evals. It takes a definition, calls `prepare`, runs the loop and reports to the observer
 (section 10). Routes never assemble provider requests.
 
-A run is one turn of a session (section 6). In order, the runtime checks the quota (section 8),
-loads or creates the session, recalls memory when the agent uses it (section 7), calls `prepare`,
-runs the loop, persists the turn and charges the quota.
+A run is one turn of a session (section 6), even if it takes several runtime invocations to
+complete. Call each invocation a **segment**: the initial invocation has `segmentIndex = 0`, and
+each accepted approval resume increments it. The runtime assigns a stable `runId` before the
+first segment; the same ID survives every gate. Neither identifier comes from the model.
+
+After authenticating the principal (and looking up an authorized gate on resume), check quota
+before model or tool work (section 8). Admit a resume only after atomic gate consumption. On the initial segment, load or create the session, recall
+memory when configured (section 7), and call `prepare`. On resume, restore the pending state
+instead of starting a new turn or repeating `prepare`. Run the loop and persist the outcome as
+appropriate (sections 5 and 6). Settle each admitted segment's usage on every exit, including
+exceptions from persistence, before returning an outcome or publishing a usable gate. An
+accounting retry settles the existing segment; it never reruns the loop or a tool.
 
 ```ts
 interface AgentRuntimeDefinition<T> {
@@ -213,7 +222,7 @@ interface RunAgentRuntimeOptions<T> {
 
 function runAgentRuntime<T>(
   options: RunAgentRuntimeOptions<T>
-): Promise<AgentLoopOutcome<T> & { sessionId: string; runId: string; gateId?: string }>;
+): Promise<AgentLoopOutcome<T> & { sessionId: string; runId: string; segmentIndex: number; gateId?: string }>;
 ```
 
 `gateId` is present only when the status is `approval_required`. The runtime stores the loop's
@@ -244,13 +253,20 @@ interface ToolMetadata {
 }
 
 interface ToolContext { principal: Principal; requestId: string; signal: AbortSignal }
+interface ToolInvocationContext extends ToolContext {
+  runId: string;
+  sessionId: string;
+  agent: string;
+  invocationId: string;       // runtime-assigned stable identity, not the provider's call ID
+  approvalId?: string;       // non-secret approval correlation ID, never the bearer gate token
+}
 
 interface ToolSpec<TInput, TOutput> {
   name: string;
   description: string;
   inputSchema: z.ZodType<TInput>;
   metadata: ToolMetadata;
-  handler: (input: TInput, ctx: ToolContext) => Promise<TOutput>;
+  handler: (input: TInput, ctx: ToolInvocationContext) => Promise<TOutput>;
 }
 
 /** Identity helper that pins TInput/TOutput inference at the definition site. */
@@ -265,13 +281,16 @@ class ToolRegistry {
   register<TInput, TOutput>(spec: ToolSpec<TInput, TOutput>): void;   // throws on a duplicate name
   get(name: string): ToolSpec<any, unknown> | undefined;
   list(): ToolSpec<any, unknown>[];                                   // registration order, stable
-  invoke(name: string, rawInput: unknown, ctx: ToolContext,
-         options?: { approvalGranted?: boolean }): Promise<ToolInvocation>;
+  invoke(name: string, rawInput: unknown, ctx: ToolInvocationContext,
+         options: { audit: ToolAuditLog; approvalGranted?: boolean }): Promise<ToolInvocation>;
 }
 ```
 
-`invoke` runs four steps in order: allowlist check, zod validation, approval gate, execute. It
-never throws: an unknown tool, invalid input and a handler exception each return `status: "error"`.
+`invoke` checks the allowlist and audience, validates input, checks configuration and approval,
+and only then dispatches the handler through the audit lifecycle in section 8. The registry owns
+this execution boundary; the runtime records approval rejections without dispatching a handler.
+An unknown tool, invalid input and a handler exception each return `status: "error"`. Audit
+infrastructure failures follow section 8; they are not ordinary retryable handler failures.
 
 Audience is enforced twice. A registry is built for one audience and `register` throws on a tool
 of another. `invoke` returns `status: "error"` when `ctx.principal.kind` differs from the tool's
@@ -283,8 +302,9 @@ schema may contain a principal or user identifier; a test asserts this over ever
   rate limits, auth injection, egress allowlist, SSRF guard against private address ranges).
 - An integration without credentials returns a `not_configured` result. It never fakes data and
   never fails the run.
-- Write tools require approval by default and take an idempotency key. The one standing exception
-  is `remember` and `forget` (section 7), which write only the caller's own notes.
+- Write tools require approval by default and take the trusted `invocationId` as their idempotency
+  key. `remember` and `forget` (section 7) are exceptions to approval only, not to idempotency or
+  the write-audit boundary. Downstream retries must reuse the same key and input.
 - **Register only what works.** Build each registry per environment with the tools configured
   there. A tool the model can see but cannot use costs an iteration to discover. Keep the list
   fixed per deployment so the cached prefix is stable. `not_configured` remains the answer for an
@@ -367,7 +387,7 @@ model's version after. A divergence in the unsafe direction blocks; in the safe 
 ## 5. Human approval
 
 ```ts
-interface ToolApproval { requestId: string; name: string; target?: string; arguments: string }
+interface ToolApproval { requestId: string; invocationId: string; name: string; target?: string; arguments: string }
 interface ToolApprovalDecision { requestId: string; approve: boolean; reason?: string }
 
 /** What a paused run needs to continue. Stored redacted. */
@@ -376,30 +396,43 @@ interface PendingApproval {
   agent: string;
   principal: Principal;
   sessionId: string;
-  approvals: ToolApproval[];
+  runId: string;                    // unchanged across approval gates
+  nextSegmentIndex: number;         // previous segment + 1
+  approvals: ToolApproval[];        // stable invocation IDs survive the pause
   continuation: ConversationItem[];
-  stats: AgentRunStats;
+  stats: AgentRunStats;             // cumulative budget statistics, not a charge amount
   expiresAt: Date;
 }
 
 interface ApprovalStore {
   put(pending: Omit<PendingApproval, "gateId">): Promise<string>;   // returns the gate ID
-  /** Returns the pending run and deletes it in one step. Null when absent, expired, used, or not theirs. */
-  consume(gateId: string, principal: Principal): Promise<PendingApproval | null>;
+  /** Read an unexpired gate owned by this principal and agent, without consuming it. */
+  peek(gateId: string, principal: Principal, agent: string): Promise<PendingApproval | null>;
+  /** Atomically consumes the immutable gate under the same ownership and expiry checks. */
+  consume(gateId: string, principal: Principal, agent: string): Promise<PendingApproval | null>;
 }
 ```
 
 - A `requiresApproval` tool call pauses the run and returns `approval_required` with a pending call.
 - The approval service persists the continuation behind an opaque, expiring, single-use gate ID
   through the `ApprovalStore` port. Arguments shown to the approver are the exact ones executed.
-- Resume happens exactly once; a rejection becomes an ordinary tool result so the model can answer
-  without the tool. Budgets carry across the pause: the
-  resumed run starts from the stored `stats`.
+- Resume happens at most once through atomic gate consumption; a rejection becomes an ordinary
+  tool result and an audit decision, never a handler call. Restore the stored `runId`, segment
+  index, cumulative `stats` and the pending tools' invocation IDs. Validate decisions against
+  the stored requests; never accept caller-supplied replacement arguments or invocation IDs.
+- The stored `stats.usage` is the immutable starting baseline for the next segment. It remains
+  cumulative for token/iteration budgets and reporting. Only the new usage delta is charged
+  (section 8). A gate must not be usable until the preceding segment's charge is durably settled.
+- Peek at the authorized gate, validate decisions and check quota before consuming it. A refused
+  quota check leaves the gate unconsumed until expiry and incurs no charge. Only a successful
+  atomic consume admits a resume segment; losing a consumption race, or using an expired,
+  foreign, invalid or already-used gate, never enters the loop or creates a charge.
 - Non-interactive entry points receive only tools that need no approval.
 
 ## 6. Sessions and context
 
-A conversation is a session. Each call to `runAgentRuntime` adds one turn to it.
+A conversation is a session. A new run adds at most one turn to it; an approval resume continues
+that same turn, without appending another user message.
 
 ```ts
 interface AgentSession {
@@ -435,8 +468,9 @@ interface ContextPolicy {
 - The runtime loads the session, appends the new `user_message` and hands the items to the loop.
 - It saves the session only when the run ends `completed`. It stores the user message, the tool
   calls and results of the turn, and the final answer as an `assistant_message`. Everything stored
-  has passed the guards. An `aborted` run stores nothing. An `approval_required` run stores its
-  continuation through the approval store (section 5), not in the session.
+  has passed the guards. An `aborted` run stores no session turn (quota and audit records still
+  follow section 8). An `approval_required` run stores its continuation through the approval
+  store (section 5), not in the session.
 - Stored items must be a fixed point of the redactor. A session never holds raw sensitive data.
 - `provider_state` items are needed only while a turn is in flight. They are dropped when the turn
   completes. Re-check this for the configured model before relying on it.
@@ -510,41 +544,116 @@ interface MemoryStore {
 **Quotas** bound what one principal can spend. The per-run budgets in section 2 do not.
 
 ```ts
+interface RunSegment { runId: string; segmentIndex: number }
+interface QuotaCharge extends RunSegment {
+  usageDelta: LlmUsage;
+  windowEndsAt: Date;          // immutable resetsAt from the segment's admission check
+}
 interface QuotaStore {
-  check(agent: string, principal: Principal): Promise<{ allowed: boolean; resetsAt: Date }>;
-  charge(agent: string, principal: Principal, usage: LlmUsage): Promise<void>;
+  check(agent: string, principal: Principal, segment: RunSegment):
+    Promise<{ allowed: boolean; resetsAt: Date }>;
+  charge(agent: string, principal: Principal, charge: QuotaCharge): Promise<void>;
 }
 ```
 
-- The runtime calls `check` before anything else. When it is not allowed, the run ends `aborted`
-  with `quota_exceeded` and no model call is made.
-- `charge` runs after every run, whatever its outcome, with the run's total usage.
-- Limits are runs per day and tokens per day, per agent, from config. A run already in flight is
-  not cut short by the quota; the loop's own budget does that.
+- Check after authentication and, for resumes, authorized gate lookup, but before consuming the
+  gate or doing any model or tool work. Refusal returns `aborted` with `quota_exceeded`, no
+  model/tool call and no charge. A resume is admitted only if gate consumption then succeeds.
+- Copy the segment's starting cumulative usage (`emptyUsage()` initially, stored `stats.usage`
+  on resume). At exit, compute `usageDelta = endUsage - startUsage` field by field for all four
+  `LlmUsage` counters. Each delta must be a non-negative safe integer; reject regressions or
+  invalid counters rather than clamping them or charging cumulative usage. Snapshot by value,
+  not a mutable reference. Count quota tokens as `inputTokens + outputTokens`; cache counters
+  are subsets of input, not additional tokens. Include reported compaction, retry and salvage
+  usage as well as ordinary turns, once per provider response. Unreported provider usage cannot
+  be inferred; report that accounting limitation rather than fabricating tokens.
+- Settle every admitted segment (completed, approval-required, aborted or exceptional), even if
+  its delta is zero. Persist the segment identity and baseline before work; checkpoint reported
+  usage before further model/tool work or outcome publication. Freeze a durable charge record
+  before calling `charge`. Use a finally path and a durable
+  journal/outbox or equivalent recovery mechanism so a persistence exception or crash does not
+  lose known usage. Do not rely on the session or on a gate that may be consumed or expire.
+- `charge` atomically records the immutable charge and increments counters once per
+  `(agent, principal.kind, principal.id, runId, segmentIndex)`. An exact replay is a successful
+  no-op, including after a quota-window reset; different data under the same key is a conflict.
+  Deduplication and counter updates must commit together. Retain the identity at least for the
+  full supported retry/recovery horizon; do not reapply an expired identity as a new charge.
+- If settlement fails or its acknowledgment is lost, retry the same durable record (including
+  its original `windowEndsAt`), not the provider or tools. Withhold a usable approval gate and
+  a successful final response until settlement is confirmed. Settle before creating the usable
+  gate, or stage an inaccessible gate until settlement commits. Surface a typed infrastructure
+  error if recovery cannot settle synchronously; preserve the unsettled record and block new
+  work for that quota scope until recovered. Recovery must not publish a second gate or turn.
+- Limits are runs per day and tokens per day, per agent and principal, from config. Count one
+  run on segment zero only, including an admitted zero-usage abort; resumes check the token
+  limit but do not consume another run slot. Attribute each segment to its admission window,
+  not the time a retry succeeds. Admission checks are soft limits (concurrent admitted work can
+  overshoot); an admitted segment is bounded by its cumulative run budget, not cut short by
+  quota. Stricter reservations are a separate policy.
 
-**Tool audit** records that a tool ran, for whom, and how it ended.
+Example: pause at 100 input + 20 output, pause again at cumulative 150 + 30, then finish at
+190 + 40. The charges are 120, 60 and 50 tokens (230 total), with one run counted. Replaying any
+charge leaves the totals unchanged.
+
+**Tool audit** records authorization decisions, execution intent and observed outcomes separately.
 
 ```ts
-interface ToolAuditEntry {
+type ToolAuditStatus = "ok" | "error" | "blocked" | "approval_required" | "rejected";
+interface ToolAuditIdentity {
+  invocationId: string;  // globally unique runtime ID, stable across approval and retries
   runId: string;
   sessionId: string;
   agent: string;
   principal: Principal;
   tool: string;
-  status: "ok" | "error" | "blocked" | "approval_required" | "rejected";
-  inputHash: string;      // hash of the canonical JSON input
-  durationMs: number;
-  approvalId?: string;
+  inputHash: string | null;  // hash of canonical JSON; null only if input cannot be canonicalized
+  approvalId?: string;      // non-secret reference; never store the bearer gate token
   at: Date;
 }
-
-interface ToolAuditLog { record(entry: ToolAuditEntry): Promise<void> }
+type ToolAuditEntry = ToolAuditIdentity & (
+  | { kind: "decision"; status: "blocked" | "approval_required" | "rejected" | "error" }
+  | { kind: "intent" }
+  | { kind: "completion"; status: "ok" | "error"; durationMs: number }
+);
+interface ToolAuditLog {
+  record(entry: ToolAuditEntry): Promise<"inserted" | "duplicate">;
+}
+class ToolAuditPersistenceError extends Error {}
 ```
 
-- The loop writes one entry per tool invocation. Entries hold no input and no output.
-- The log is append-only.
-- For a tool that is not `readOnly`, the entry is written before the handler runs, and a failed
-  write prevents the call. For a `readOnly` tool the write is best effort.
+- Assign an invocation ID when accepting each logical tool call, not on every registry attempt.
+  Keep it with pending approvals and use it for downstream idempotency. Different logical calls
+  get different IDs, even when their names or inputs match. The identity fields bind the same
+  principal, agent, run, session, tool and input hash across linked records; approval correlation
+  may become available after a pause. Entries contain no raw input, output or error payload.
+- The log is append-only. Enforce atomic uniqueness of `(invocationId, kind)` for intent and
+  completion, and `(invocationId, kind, status)` for decisions. Identical retries return
+  `duplicate`; conflicting content is an error. Retry the original record including timestamp.
+  A duplicate intent is not permission to dispatch again. Do not mutate intent into completion.
+- Record `approval_required`, `rejected`, `blocked` or pre-dispatch `error` as decision entries.
+  A pending approval is not a completion. A rejected or otherwise blocked call has no handler,
+  no execution intent and no completion. A valid approved call proceeds with the same invocation
+  ID and validated canonical input hash. Revalidate before execution; do not execute changed input.
+- **Writes:** after all allowlist, validation, configuration, audience and approval checks, append
+  an intent durably and await a fresh insertion before calling the handler. Intent carries no
+  outcome or duration. Any failure, uncertain acknowledgment or duplicate prevents dispatch
+  through this path. After the handler returns or throws, append a linked completion with the
+  actual observed `ok` or `error` and elapsed execution duration. Preserve the observed completion
+  record durably for retry before acknowledging the result; if the outcome cannot be preserved,
+  keep the intent unresolved for reconciliation. An error describes the handler
+  outcome, not proof that no external side effect occurred. Record handler failure before returning
+  its ordinary error result. This applies to every write, including memory tools.
+- A completion persistence failure cannot undo a side effect. Stop the run with a typed
+  `ToolAuditPersistenceError`, settle incurred usage, alert operators, and retry only the same
+  completion record from durable recovery state. If the handler outcome is not known (for example
+  a crash after intent or an ambiguous external timeout with no observed handler outcome), retain
+  the unmatched intent as unresolved; reconcile against domain evidence before appending a truthful
+  completion. Never invent success/failure, delete intent, or rerun a handler merely to obtain
+  an outcome. A separately authorized recovery must use the same domain idempotency key and prove
+  it is safe; an intent alone does not guarantee exactly-once external effects.
+- **Reads:** record one completion after execution, or a decision if not dispatched; audit is best
+  effort. No pre-execution intent is required for read-only tools. Non-executed decisions for write
+  tools must be recorded durably or fail closed, including approval-required and rejection.
 
 ## 9. Prompts
 
@@ -557,15 +666,17 @@ tool-description change without a version bump fails CI.
 
 ```ts
 type AgentEvent =
-  | { type: "run_started"; runId: string; sessionId: string; agent: string; promptVersion: string }
+  | { type: "run_started"; runId: string; segmentIndex: number; sessionId: string; agent: string; promptVersion: string }
   | { type: "turn_started"; iteration: number }
-  | { type: "tool_started"; iteration: number; toolName: string; toolCallId: string; input?: unknown }
+  | { type: "tool_started"; iteration: number; toolName: string; toolCallId: string;
+      invocationId: string; input?: unknown }
   | { type: "tool_finished"; iteration: number; toolName: string; toolCallId: string;
-      status: ToolAuditEntry["status"]; durationMs: number; output?: string }
+      invocationId: string; status: ToolAuditStatus; durationMs: number; output?: string }
   | { type: "compacted"; removedItems: number }
   | { type: "approval_required"; approvals: ToolApproval[] }
   | { type: "final"; output: unknown; partial: boolean; violations: GuardViolation[] }
-  | { type: "run_finished"; status: string; reason: AbortReason | null; usage: LlmUsage };
+  | { type: "run_finished"; runId: string; segmentIndex: number; status: string;
+      reason: AbortReason | null; usage: LlmUsage; usageDelta: LlmUsage };
 
 interface AgentRunObserver {
   onEvent(event: AgentEvent): void | Promise<void>;
@@ -575,6 +686,11 @@ interface AgentRunObserver {
 - **Two consumers, two rules.** The client stream receives every event. Tracing and logs receive
   every event except the payload fields: `approvals`, `input` and `output` never leave for a
   telemetry backend through this path.
+- **Correlation.** `run_started` and `run_finished` describe one segment of the same logical run;
+  `usage` is cumulative and `usageDelta` is segment-local (zero on quota refusal). Consumers must
+  not sum cumulative snapshots or charge from observer events. Tool events correlate using
+  `invocationId`; they are not the durable audit log. Do not emit a successful final outcome
+  while required audit or quota settlement is unresolved.
 - **Tool payloads are opt-in.** `input` and `output` on the tool events are set only when the agent
   definition asks for them, so a client can show what a step did. `output` is the text the model
   received: redacted and capped.

@@ -40,13 +40,17 @@ Enforce the rule with a test or lint rule that fails CI: `domain` imports nothin
 1. The repository above, building and typechecking clean.
 2. One trivial example agent with two tools, one read-only and one requiring approval, proving the loop, approval pause and resume, guards, and salvage end to end.
 3. `AGENTS.md` with the dependency rule, SDK boundary, code-enforced guards, tool failures as results, prompt versioning, and tests shipping with code.
-4. `docs/architecture.md` and ADRs for: own loop, MCP policy, and structured-output strategy.
+4. `docs/architecture.md` and ADRs for: own loop, MCP policy, structured-output strategy,
+   quota charge deduplication/recovery, and append-only write audit with reconciliation.
 5. The tests listed in [evals](evals.md), plus adapter mapping tests with a stubbed client (usage normalization, every stop reason), failure classification, and tool schema conversion.
 6. Scripts: `lint`, `typecheck`, `test`, `evals`, `build`, and an opt-in provider smoke test.
 
 ## Acceptance criteria
 
 - `npm run typecheck && npm test && npm run evals` pass with no provider credentials.
+- The persistent stores demonstrate atomic idempotent quota deltas across approval resumes and
+  durable intent-before-write/completion-after-write, including restart and fault-injection cases
+  from [evals](evals.md). In-memory adapters are not production durability evidence.
 - The smoke test completes a real tool-calling round trip with structured final output and reports usage. Cache reads are non-zero on the second iteration when the prefix exceeds the model's minimum cacheable size.
 - Adding a second agent requires only a prompt module, a definition, and golden cases.
 - A second turn replays the first turn's stored items, and a session past `compactAtShare` compacts without changing the tools or system prefix.

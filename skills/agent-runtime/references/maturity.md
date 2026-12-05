@@ -13,8 +13,8 @@ This specification was generalized from real agent work, but not every part has 
 | In-process and hosted MCP policy | Derived from one application's decisions |
 | Wall-clock deadline and `salvageReserveMs` | Specified only |
 | Context compaction | Specified only |
-| Per-principal quotas | Specified only |
-| `ToolAuditLog` port | Specified only |
+| Per-principal quotas and idempotent approval-segment deltas | Specified only; durable settlement not implemented here |
+| `ToolAuditLog` decision/intent/completion lifecycle | Specified only; write ordering and recovery not implemented here |
 | Exempt redaction fields | Specified only |
 | Trajectory scoring and feedback loop | Specified only |
 | OpenAI Responses adapter | Implemented in one application; the notes here are unverified |
