@@ -15,7 +15,8 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test tests/npx-installer.test.mjs"
+    "test": "node --test tests/npx-installer.test.mjs",
+    "test:runtime": "node --experimental-strip-types --test skills/agent-runtime/harness/regression.test.ts"
   },
   "repository": {
     "type": "git",
