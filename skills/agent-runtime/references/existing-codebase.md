@@ -17,7 +17,8 @@ Find what already exists and plug into it. Do not build a second version.
 | Model access | Gateway, SDK boundary, routing | Add a turn method there; no model IDs in agent code |
 | Resilience | Retries, circuit breakers | Every model call goes through them |
 | Data residency | Region or model restrictions | New agents route through the same checks |
-| Tracing and audit | Telemetry, audit tables | Extend them; keep payload rules |
+| Tracing and audit | Telemetry, audit tables | Extend them with linked decisions, intents and completions; keep payload rules |
+| Quotas | Usage ledger, rate limits | Deduplicate segment deltas atomically; preserve cumulative run budgets |
 | Redaction | Existing PII or secret filters | One redactor, extended, never duplicated |
 | Prompts | Registry, versioning | No second prompt mechanism |
 | Evals | Existing harness and CI gates | Register agents as new cases or adapters |
@@ -33,6 +34,10 @@ Leave existing LLM call paths alone unless migrating them is a separate, agreed 
 - Guard action per audience. Test real messages from that audience against existing patterns, because a filter tuned for anonymous users can block an operator's normal work.
 - Redaction fixtures per tool. Broad patterns can blank legitimate figures.
 - Store implementations, including retention and deletion coverage for user-owned sessions, approvals, and memory.
+- Quota window attribution, durable usage settlement and deduplication horizon; audit uniqueness,
+  intent-before-dispatch enforcement, completion retry and unmatched-intent reconciliation.
+  Migrate existing schemas explicitly; do not infer intent or usage baselines from ambiguous legacy
+  records. Cover fault injection and restart with the actual store adapters.
 - Transport limits. Check load balancer and proxy idle timeouts against the run deadline and stream heartbeat.
 - Which provider behaviors remain unverified.
 

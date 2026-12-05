@@ -26,10 +26,13 @@ For each domain agent, define:
 - Stable agent ID and version, principal audience, prompt version and structured response schema.
 - Named tools with input/output schemas, read-only/write classification, authentication scope, approval policy, timeouts, and error shapes.
 - Domain service interface and deployment location; no direct database access from model-generated arguments.
-- Session and memory scope, retention policy, audit events, quotas and per-run cost limits.
+- Session and memory scope, retention policy, linked audit decisions/intents/completions,
+  idempotent per-segment quota deltas, cumulative per-run cost limits, and recovery ownership
+  as defined in [contracts](contracts.md).
 - Deterministic pre-pass for calculations, and output validation against the domain engine.
 - Transport for on-demand invocation (CLI or API) and optional scheduled execution; neither transport owns the model loop.
-- Offline fixtures and evaluation cases including stale data, unavailable tools, cross-user access, approval denial, and prompt injection.
+- Offline fixtures and evaluation cases including stale data, unavailable tools, cross-user access,
+  approval denial, prompt injection, and quota/audit regressions from [evals](evals.md).
 - Clear ownership: generic specification changes in engineering-agent-kit; all runtime code, domain implementation and agent definitions in the domain repo. Pin the kit specification version used for implementation; there is no shared runtime dependency.
 
 A tool adapter should delegate to an existing domain service. It must not reimplement prediction, financial sizing, settlement, or other domain rules in prompts or model-generated code.
